@@ -78,7 +78,14 @@ status block" (`0x359`, `0x351`, `0x355`, `0x356`, `0x35c`, `0x35e`). Two things
   blocks 25-34 ms apart take 35-37 minutes, close to the 40 or so seen.
 - Other things that hold `0x405` back: battery brand not 1 or 6, a battery update running, or `0x300` / `0x501`-`0x505` being sent instead.
   🔌 No `0x300` or `0x501`-`0x505` was seen in the capture across the changeover (2026-12-27, 11:23:20 to about 11:24:45).
-- **Still to test:** `0x405` should come back a whole number of 600-pass periods after the last one, and the lost slots should fall on a pass with a `0x305` group.
+- 🔌 **Entry into the gap fits.** The first block came 28.3, 10.3, 18.8 and 0.1 ms after the last four captured polls (last answered 11:20:49.9).
+  By 11:23 it came just before a pass, and at 11:35 about 57 ms before. That is about 4 ms a minute.
+- 🔌 **The count keeps running through the gaps:** 60.000 s a poll over 20 polls, and nearly the same second a day apart (:46, then :49.9).
+  The code pauses the count while a hold-back condition is true, so this argues against those as the cause.
+- **Still to test:** in a gap, a `0x305` group should fall exactly where the missed poll was due (:49.9). With blocks 25 ms apart, polls should
+  return after about 125 ms of drift: 31-35 minutes, so about 11:52-11:56 for this gap.
+- **Not explained:** the 25 ms spacing. A restarts when the burst ends, so after a restarted burst the spacing should equal that burst's length.
+  At 47 frames in about 100 ms, that would be nearer 180 ms.
 
 ## Before updating
 
