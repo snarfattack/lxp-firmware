@@ -7,8 +7,9 @@ Everything here is mine. It adds to the upstream project (jsharkey/lxp-firmware)
 | [flexboss21-faab-2727.md](flexboss21-faab-2727.md) | What FAAB-2727 does differently on a FlexBOSS21 |
 | [notes-on-their-pages.md](notes-on-their-pages.md) | Short additions and corrections to upstream pages, by page |
 | [battery-lp4v2-z02t05-z02t06.md](battery-lp4v2-z02t05-z02t06.md) | EG4 LifePower4 V2 communications firmware: Z02T05 against Z02T06 |
+| [battery-lp4v2-s02t34.md](battery-lp4v2-s02t34.md) | EG4 LifePower4 V2 battery-management firmware: balancing and full-charge logic in S02T34 |
 | [tools/reg_ram_trace_faab27.py](tools/reg_ram_trace_faab27.py) | Upstream's register tracer, taught about FAAB-27 |
-| [tools/battery/](tools/battery) | Scripts that compare the two battery images |
+| [tools/battery/](tools/battery) | Scripts that compare the two communications images, and a disassembler for S02T34 |
 
 ## Rules
 

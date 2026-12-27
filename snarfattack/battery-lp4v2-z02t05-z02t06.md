@@ -4,8 +4,8 @@ What changed in the **communications chip's** firmware. Read in the code on 2026
 
 - **Z02T05:** the RS485 image in EG4's `LifePower4-48V-v2-Firmware.zip`. **Z02T06:** the RS485 image in EG4's "Not for Auto Addressing" download.
 - The app starts at file offset `0x10000` and is linked at `0x20000`. Addresses here are linked addresses. The first 64 KB (bootloader) is identical.
-- Each pack also has a battery-management chip with its own firmware (`S02T34`, a PIC18 image). That wasn't analysed. Protection thresholds, the E-stop and any
-  balancing would be there or in hardware (inferred).
+- Each pack also has a battery-management chip with its own firmware (`S02T34`, a PIC18 image). See [battery-lp4v2-s02t34.md](battery-lp4v2-s02t34.md): it has the balancing and
+  the protection thresholds. The E-stop hasn't been traced; it would be there or in hardware (inferred).
 
 ## The 0x480 frame: count or number, depending on battery firmware
 
