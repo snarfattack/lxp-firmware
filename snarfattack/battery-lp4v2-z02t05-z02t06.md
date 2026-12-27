@@ -62,11 +62,13 @@ status block" (`0x359`, `0x351`, `0x355`, `0x356`, `0x35c`, `0x35e`). Two things
 - 🔌 **The odd first `0x400`:** B's `0x359` data under the burst's id. `0C` = 12 packs, `B0 04` = 1200 Ah. The status code never writes byte 7, so
   `C0` is left over from the burst. The burst is rebuilt on every loop pass, so only that one frame should be wrong.
 - That bad frame comes after the good one, so pack 1's capacity and alarm words should stay wrong in the inverter until the next burst.
-- 🔌 **A does restart when the burst ends. The end is about 22 ms after the poll, not 140 ms** (capture c7, 2026-12-27). A's next block came
+- 🔌 **A does restart when the burst ends. The end is about 22 ms after the poll** (capture c7, 2026-12-27). A's next block came
   1018.9 and 1022.2 ms after the two answered polls. 84 full frames need at least 18.6 ms at 500 kbit/s, before stuffing bits.
+- 🔌 **Same in normal running** (two captures): A's blocks came 1032.0 and 1033.2 ms after the poll, then every second. The blocks at 467.9 and
+  433.2 ms carried on regardless of the poll, so they are B.
 - **Frame times in the captures can be late.** The sniffer stamps a frame when ESPHome handles it, not when it arrives, and logs and publishes
-  each changed frame first. In c7, 1487 of 2999 gaps are shorter than a frame can be, so frames were waiting in the queue. That stretched the
-  burst to 134-136 ms. Later blocks from A read either 22 or 33 ms after the poll's phase.
+  each changed frame first. In c7, 1487 of 2999 gaps are shorter than a frame can be, so frames were waiting in the queue. Don't read
+  burst lengths from these captures. Later blocks from A read either 22 or 33 ms after the poll's phase.
 - This probably explains two blocks 25 ms apart too: B restarts the burst, the full burst runs about 22 ms, then A restarts.
 - **Z02T06:** trigger B is an empty function (`0x2ca18`), so one block a second and nothing to restart the burst. The shared buffer is still
   there. Frames are now more than 10 ms apart (`0x2337c`), so 84 frames take at least 0.9 s.
@@ -91,7 +93,8 @@ status block" (`0x359`, `0x351`, `0x355`, `0x356`, `0x35c`, `0x35e`). Two things
   The code pauses the count while a hold-back condition is true, so this argues against those as the cause.
 - 🔌 **The return fits too.** Predicted 11:52-11:56, seen at 11:55:50.07, after 34 misses in a row on an unbroken 60 s schedule.
 - **For anything that sends status frames in the battery's place:** send one per 100 ms or slower. Two per pass should still leave a
-  mailbox free, but two sent together every 100 ms can put four in one pass if the timing slips. From the code, not tested.
+  mailbox free, but two sent together every 100 ms can put four in one pass if the timing slips. From the code, not tested. Upstream YamBMS
+  already sends one per 100 ms (as reported, its code wasn't checked here).
 
 ## Before updating
 
