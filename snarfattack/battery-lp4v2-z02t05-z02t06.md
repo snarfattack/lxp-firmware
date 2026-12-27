@@ -5,7 +5,7 @@ What changed in the **communications chip's** firmware. Read in the code on 2026
 - **Z02T05:** the RS485 image in EG4's `LifePower4-48V-v2-Firmware.zip`. **Z02T06:** the RS485 image in EG4's "Not for Auto Addressing" download.
 - The app starts at file offset `0x10000` and is linked at `0x20000`. Addresses here are linked addresses. The first 64 KB (bootloader) is identical.
 - Each pack also has a battery-management chip with its own firmware (`S02T34`, a PIC18 image). See [battery-lp4v2-s02t34.md](battery-lp4v2-s02t34.md): it has the balancing and
-  the protection thresholds. The E-stop hasn't been traced; it would be there or in hardware (inferred).
+  the protection thresholds. The E-stop is probably its RA4 input (not proven).
 
 ## The 0x480 frame: count or number, depending on battery firmware
 
@@ -45,6 +45,40 @@ What changed in the **communications chip's** firmware. Read in the code on 2026
 | balancing code | none found | none found |
 
 A second charge-limit formula exists in both, used when an input pin (PC4) reads high at start-up. What selects it isn't known.
+
+## Two status blocks a second, and the restarted 0x405 burst
+
+Z02T05 has no tasks: one main loop (`0x288c4`), with software timers polled at its end (`0x28be8`). One flag, `0x1fff80f8`, means "send the
+status block" (`0x359`, `0x351`, `0x355`, `0x356`, `0x35c`, `0x35e`). Two things set it, each about once a second:
+
+| trigger | set by | during a `0x405` burst |
+|---|---|---|
+| A | the 1000 ms `CanTxTimer` (`0x21ff4`) | stopped, then restarted from the end of the burst |
+| B | each reply from the battery chip (`0x298ec` calls `0x2c848`), polled by the 1000 ms `BmsTimer`. Not with CAN protocol setting 6 | **not stopped** |
+
+- Neither handles `0x405`. The receive code does (`0x23254`): it stops A, sets the frame count to `0xe0` and starts the burst.
+- 🔌 **The second burst is trigger B.** Status block and burst share one buffer (`0x1fff8ff0`) and one send index (`0x1fff80ec`). B sets the index
+  back to 0 while the count is still `0xe0`, so the burst starts again from its first frame.
+- 🔌 **The odd first `0x400`:** B's `0x359` data under the burst's id. `0C` = 12 packs, `B0 04` = 1200 Ah. The status code never writes byte 7, so
+  `C0` is left over from the burst. The burst is rebuilt on every loop pass, so only that one frame should be wrong.
+- That bad frame comes after the good one, so pack 1's capacity and alarm words should stay wrong in the inverter until the next burst.
+- **Z02T06:** trigger B is an empty function (`0x2ca18`), so one block a second and nothing to restart the burst. The shared buffer is still
+  there. Frames are now more than 10 ms apart (`0x2337c`), so 84 frames take at least 0.9 s.
+
+### Why the inverter can go quiet (FAAB-2727)
+
+- The battery-CAN pass (`0x0802f268`) runs 100 ms after the last one finished. For each status frame it queues one `0x305`, so six per block.
+- It counts 600 passes, about 60 s, resets the count, then sends `0x405` (`0x0802fcca`), in the same pass and after the `0x305`s.
+- The CAN send (`0x08012a2c`) has three mailboxes. If all are full it drops the frame, and the `0x405` sender ignores that. The next try is
+  another 600 passes later.
+- 🔌 `0x305` groups are always 3 frames for a 6-frame block, which fits the three mailboxes.
+- So a poll that falls in the same pass as a status block is probably lost. Both repeat at nearly fixed times, so it stays lost until they
+  drift apart. **Inferred, not proven.**
+- 🔌 The drift is about 3.6 ms a minute (1000 ms in a 4 h 37 min cycle). One block then takes about 28 minutes to cross a 100 ms pass. Two
+  blocks 25-34 ms apart take 35-37 minutes, close to the 40 or so seen.
+- Other things that hold `0x405` back: battery brand not 1 or 6, a battery update running, or `0x300` / `0x501`-`0x505` being sent instead.
+  🔌 No `0x300` or `0x501`-`0x505` was seen in the capture across the changeover (2026-12-27, 11:23:20 to about 11:24:45).
+- **Still to test:** `0x405` should come back a whole number of 600-pass periods after the last one, and the lost slots should fall on a pass with a `0x305` group.
 
 ## Before updating
 
