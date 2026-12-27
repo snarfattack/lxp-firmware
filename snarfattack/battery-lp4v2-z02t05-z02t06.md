@@ -62,6 +62,12 @@ status block" (`0x359`, `0x351`, `0x355`, `0x356`, `0x35c`, `0x35e`). Two things
 - 🔌 **The odd first `0x400`:** B's `0x359` data under the burst's id. `0C` = 12 packs, `B0 04` = 1200 Ah. The status code never writes byte 7, so
   `C0` is left over from the burst. The burst is rebuilt on every loop pass, so only that one frame should be wrong.
 - That bad frame comes after the good one, so pack 1's capacity and alarm words should stay wrong in the inverter until the next burst.
+- 🔌 **A does restart when the burst ends. The end is about 22 ms after the poll, not 140 ms** (capture c7, 2026-12-27). A's next block came
+  1018.9 and 1022.2 ms after the two answered polls. 84 full frames need at least 18.6 ms at 500 kbit/s, before stuffing bits.
+- **Frame times in the captures can be late.** The sniffer stamps a frame when ESPHome handles it, not when it arrives, and logs and publishes
+  each changed frame first. In c7, 1487 of 2999 gaps are shorter than a frame can be, so frames were waiting in the queue. That stretched the
+  burst to 134-136 ms. Later blocks from A read either 22 or 33 ms after the poll's phase.
+- This probably explains two blocks 25 ms apart too: B restarts the burst, the full burst runs about 22 ms, then A restarts.
 - **Z02T06:** trigger B is an empty function (`0x2ca18`), so one block a second and nothing to restart the burst. The shared buffer is still
   there. Frames are now more than 10 ms apart (`0x2337c`), so 84 frames take at least 0.9 s.
 
@@ -71,9 +77,10 @@ status block" (`0x359`, `0x351`, `0x355`, `0x356`, `0x35c`, `0x35e`). Two things
 - It counts 600 passes, about 60 s, resets the count, then sends `0x405` (`0x0802fcca`), in the same pass and after the `0x305`s.
 - The CAN send (`0x08012a2c`) has three mailboxes. If all are full it drops the frame, and the `0x405` sender ignores that. The next try is
   another 600 passes later.
-- 🔌 `0x305` groups are always 3 frames for a 6-frame block, which fits the three mailboxes.
-- So a poll that falls in the same pass as a status block is probably lost. Both repeat at nearly fixed times, so it stays lost until they
-  drift apart. **Inferred, not proven.**
+- 🔌 `0x305` groups are nearly always 3 frames for a 6-frame block (930 of 959 groups), which fits the three mailboxes.
+- So a poll that falls in the same pass as a status block is lost. Both repeat at nearly fixed times, so it stays lost until they drift apart.
+- 🔌 **Seen live** (c7): a poll was due at 24148.9 ms, 60 s before the first answered one. No poll came, and a full group of three `0x305`s
+  started within 0.1 ms of that time. At both answered polls the nearest group before was 98-99 ms earlier, one pass away.
 - 🔌 The drift is about 3.6 ms a minute (1000 ms in a 4 h 37 min cycle). One block then takes about 28 minutes to cross a 100 ms pass. Two
   blocks 25-34 ms apart take 35-37 minutes, close to the 40 or so seen.
 - Other things that hold `0x405` back: battery brand not 1 or 6, a battery update running, or `0x300` / `0x501`-`0x505` being sent instead.
@@ -82,10 +89,9 @@ status block" (`0x359`, `0x351`, `0x355`, `0x356`, `0x35c`, `0x35e`). Two things
   By 11:23 it came just before a pass, and at 11:35 about 57 ms before. That is about 4 ms a minute.
 - 🔌 **The count keeps running through the gaps:** 60.000 s a poll over 20 polls, and nearly the same second a day apart (:46, then :49.9).
   The code pauses the count while a hold-back condition is true, so this argues against those as the cause.
-- **Still to test:** in a gap, a `0x305` group should fall exactly where the missed poll was due (:49.9). With blocks 25 ms apart, polls should
-  return after about 125 ms of drift: 31-35 minutes, so about 11:52-11:56 for this gap.
-- **Not explained:** the 25 ms spacing. A restarts when the burst ends, so after a restarted burst the spacing should equal that burst's length.
-  At 47 frames in about 100 ms, that would be nearer 180 ms.
+- 🔌 **The return fits too.** Predicted 11:52-11:56, seen at 11:55:50.07, after 34 misses in a row on an unbroken 60 s schedule.
+- **For anything that sends status frames in the battery's place:** send one per 100 ms or slower. Two per pass should still leave a
+  mailbox free, but two sent together every 100 ms can put four in one pass if the timing slips. From the code, not tested.
 
 ## Before updating
 
