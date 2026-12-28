@@ -266,6 +266,41 @@ without a battery. It does nothing while the battery may still charge.
 **When a unit won't start,** read IR 0, IR 6, IR 95 and the battery voltage before changing anything. In decimal, IR 6's high byte is IR 6 divided by 256: `12` is 18, `14` is 20
 and `22` is 34.
 
+## IEEE 1547: frequency droop and ride-through are off by default
+
+Run on 2026-12-27: App `FAAB-27xx_20260330` set up as a US unit, and DSP `Para375`. ✅ = run in the emulator, 📖 = read, ❓ = inferred. Not tested on a real unit or a grid simulator.
+
+**What the two switches do**
+
+| switch | off | on |
+|---|---|---|
+| HR 21 b1, over-frequency load reduction | no response to frequency at all: full output is still allowed at 61.19 Hz, right up to the 61.2 Hz trip ✅ | output falls above HR 115 and rises below HR 134, by 5 % droop at HR 136 = 20 ✅ (`0x8aa6a`, `0x8d64e`). From 8000 W on a 16 kW unit: 5547 W at 60.50 Hz, 2880 W at 61.00 Hz, 10453 W at 59.50 Hz |
+| HR 21 b3, LVRT | the unit keeps feeding through a sag or swell until the trip time ends ✅ | below 120.0 V or above 264.0 V it stays connected but holds its output back ✅ (`0x88f47`), to 5 % of rated or less 📖 |
+
+**The trips are the same either way ✅:** 2 s below 120 V, 21 s below 211.2 V, 13 s above 264 V, 0.16 s above 288 V. So LVRT off doesn't make the unit trip early. Holding back is what the
+standard calls momentary cessation. Category III asks for it below 0.5 and above 1.1 of nominal, which are the same 120 and 264 V ❓.
+
+**What each US region loads ✅** (HR 203, from a unit with both switches off):
+
+| HR 203 | name | droop (HR 21 b1) | LVRT (HR 21 b3) |
+|---|---|---|---|
+| 0, 1, 2 | UL 1741, HECO, Rule 21 | off | off |
+| 5, 6 | LUMA, KIUC | **on** | off |
+| 7 | New England | **on** | off |
+| 10 | no US name found | off | off |
+
+Writing region 0 leaves droop on if it was on. Writing region 1 turns it off.
+
+**What the standard says.** NERC's [guideline](https://www.nerc.com/globalassets/who-we-are/standing-committees/rstc/spiderwg/guideline-ieee_1547-2018_bps_perspectives_postpubs.pdf) (note 86)
+and [NRECA's guide](https://www.nlr.gov/media/docs/libraries/grid/guide-to-ieee-1547-2018-march-2019.pdf) say that 1547-2018 doesn't allow droop to be disabled, and NRECA says the same of
+ride-through. High-frequency droop is required in every category, low-frequency droop in II and III. [Unitil's settings sheet](https://unitil.com/sites/default/files/2022-09/Default_IEEE1547-2018_Settings_Requirements_Issued.pdf)
+lists droop as ON. The standard itself wasn't read.
+
+**The certificate.** [Intertek's](https://bigbattery.com/wp-content/uploads/2024/11/EG4-FlexBoss21-COC.pdf) (report 240726072GZU-002, 2024-11-08) covers `IV-16000-HYB-AW-FX-` for UL 1741 with
+SA and SB, IEEE 1547:2018 and 1547.1:2020. It gives no category, firmware version or tested settings.
+
+So the model is certified and has the functions, but with droop off it doesn't do what 1547-2018 requires. For LVRT that depends on the certified category, which we don't know.
+
 ## Status words: IR 105, 146-152, 174 and 180-185
 
 The Modbus PDF calls IR 146-152 arc levels, IR 105 a BMS update state and IR 180-185 per-phase power. On this image only IR 152 and the two lowest bits of IR 105 fit their names. Our 18kPV data has
@@ -414,3 +449,4 @@ and read it back. The boot routine `sub_08027f04` must run first, or HR 66, 74 a
 8. On a real unit, see whether IR 114 stands still while the screen is on a settings page (Q90).
 9. On a real unit that won't start off-grid, or in a planned test, compare IR 6 with the [dark start table](#dark-start-what-blocks-off-grid-output).
 10. Run Q55 on `Para375`: does a GridBOSS link lost during an outage leave the grid trips off?
+11. Ask EG4 which category the FlexBOSS21 is certified to, and with which settings of HR 21 b1 and b3.
