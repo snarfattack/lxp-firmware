@@ -12,7 +12,7 @@ The FlexBOSS21 runs the same FAAB firmware family as the 18kPV. This note lists 
 - **IR 67 is no longer the over-current count.** That is IR 151.
 - **HR 101 and 102 are no longer capped at 250 A.** A write takes up to 4000.
 - **The CT ratio has two more values**, spread over four bits of HR 110.
-- **HR 612-723 read as 0 even when they hold a schedule** ([my quirk note](notes-on-their-pages.md#faab-27-weekly-schedule-reads-return-the-wrong-registers)).
+- **HR 612-723 never give the schedule over plain Modbus**, but leftovers of the last reply ([my quirk note](notes-on-their-pages.md#faab-27-weekly-schedule-reads-return-the-wrong-registers)).
 
 ✅ = ran in emulation on this image. 📖 = read in its code only. 🔌 = seen on a real FlexBOSS21 with FAAB-2727 and a GridBOSS (one unit, December 2026, run by the
 [ESPHome_EG4-BOSS](https://github.com/snarfattack/ESPHome_EG4-BOSS) project). 🟡 = the name or meaning comes from
@@ -46,7 +46,7 @@ More registers whose usual names are wrong here: [below](#status-words-ir-105-14
 | HR 105 discharge cut-off SOC | 0-90 | 0-**100** |
 | HR 119 CT power offset | any word | **-9999 to 9999** |
 | HR 234 quick charge minutes | 0-65535 | **0 is refused** |
-| HR 226 b10 GridBOSS enable | stored | a write is accepted, but **the bit doesn't change**. So do b11 and b12. A unit with a GridBOSS must get b10 some other way (inferred) |
+| HR 226 b10 GridBOSS enable | stored | a write is accepted, but **the bit doesn't change**. So do b11 and b12. The App sets b10 itself 📖 (`0x08051390`) while the DSP (`0x1D` or later) reports a GridBOSS and HR 19 b9-12 is 0 or 4 |
 | HR 1 b3, b15 | stored | a write is accepted, but **the bit doesn't change**. The same goes for b8 and b14 |
 
 **Grid codes.** As before, HR 1 b3 (the US version) decides which ones a write takes. It was set in RAM, followed by the boot routine:
@@ -73,7 +73,7 @@ It serves IR 0-108, 113-185, 210, 232, 239 and 5000-5120, and HR 0-137, 144, 158
 | registers | what it is | what we know |
 |---|---|---|
 | HR 256-259 | generator run windows | ✅ two windows. 📖 read by the generator logic `sub_0801c458` |
-| HR 253, 254 | discharge recovery margins, SOC and voltage | ✅ 5-80 (default 5) and 20-100 (default 20). 🟡 % and 0.1 V |
+| HR 253, 254 | discharge recovery margins, SOC and voltage | ✅ 5-80 (default 5) and 20-100 (default 20). 🟡 % and 0.1 V. **No effect here** 📖: only clamped, copied to parallel units and read back. Upstream finds a use from App `0x2A` |
 | HR 229 | offline timeout | ✅ 1-65535, default 360. 🟡 scale 0.1 |
 | IR 85-95 | battery status | ✅🔌 [below](#battery-status-ir-85-95). FAAB-1Bxx may serve them too |
 | IR 210 | 🟡 quick charge, seconds left | |
@@ -92,7 +92,7 @@ It serves IR 0-108, 113-185, 210, 232, 239 and 5000-5120, and HR 0-137, 144, 158
 | HR 252 | 🟡 busbar current, A | ✅ 50-5000, default 240 |
 | HR 260 | 🟡 bus 1 protection voltage | a wrong value could defeat a protection |
 | HR 268 | 🟡 export lock power, 0.1 kW | ✅ 1-255, default 255 |
-| HR 336 | 🟡 normal ramp rate, 0.1 A | ✅ 1-1000, default 1000 |
+| HR 336 | normal ramp rate, in 0.1 % of rated power per second and only with soft start (HR 21 b6) on, by upstream's DSP `0x27` run | ✅ 1-1000, default 1000 |
 | IR 239, HR 231, 236, 241, 242, 244, 245, 261, 264-266 | not identified | |
 
 Time registers hold the hour in the low byte and the minute in the high byte, as on the 18kPV.
@@ -154,7 +154,8 @@ In both tables all 56 registers are identical to the emulator's for the same slo
 layout are confirmed. Not checked on a real unit: forced discharge and peak shaving, our own write message, and what the schedule does when it is on. The website calls the switch
 *Week Daily Working Mode* and lists the tables as AC Charge, PV Charge Priority, Forced Discharge and PeakShaving.
 
-**HR 612-723 read as 0 over plain Modbus ✅.** A dongle-frame read that starts at 612 works ([my quirk note](notes-on-their-pages.md#faab-27-weekly-schedule-reads-return-the-wrong-registers)). So a plain client can't tell an empty discharge
+**HR 612-723 can't be read over plain Modbus ✅.** They return what sat 500 numbers lower in the last block read: HR 112-223 after a read of HR 0, IR 112-223 after
+a read of IR 0, and 0 right after a read of HR 500. A dongle-frame read that starts at 612 works ([my quirk note](notes-on-their-pages.md#faab-27-weekly-schedule-reads-return-the-wrong-registers)). So a plain client can't tell an empty discharge
 schedule from an unreadable one.
 
 **The LCD has no weekly schedule 📖.** None of the FlexBOSS LCD V25 pages shows one, only the daily windows. In the ARM code the table is used directly by the dongle-frame write,
@@ -318,6 +319,37 @@ Codes with two decimal digits hold two reasons in one byte. No code list was fou
 | writes: dongle-frame func 0x10 | `0x08043468` |
 | settings in RAM | from `0x2000d488` |
 
+## Upstream's 18kPV findings, checked on this image
+
+Upstream ran most of its 18kPV quirks ([docs/31](../docs/31-factory-quirks.md)) on other versions. These were repeated on `FAAB-27xx_20260330_App` on 2026-12-28, set up as a US unit with
+rating code 8 and battery brand 1. None of this section is from a real unit.
+
+| quirk | on FAAB-2727 |
+|---|---|
+| Q53 generator behind a GridBOSS | **Present** 📖 (`0x080518d8`): when the DSP starts to report the generator and HR 226 b10 is on, HR 27/28, 42/43, 46/47 and 50/51 become 45.00/65.00 Hz and HR 67 becomes 100. The generator's end (`0x0805193e`) restores nothing |
+| Q54 Micro-grid (HR 110 b2) on, then off | **Present for the limits** ✅: the same eight go to 45/65 Hz and stay there. HR 21 didn't change. Upstream sees that at the next restart, which wasn't run here |
+| Q57 unlisted grid codes | A US unit refuses them ✅. It takes only HR 203 = 0, 1, 2, 5, 6, 7 and 10 |
+| Q58 HR 0 written alone with func 0x10 | **Present** ✅: HR 1 gets the frame's CRC, or the write is refused. HR 1 b3 (US) and b8 kept their values |
+| Q66 factory reset (HR 11 = 2) | **Present** ✅: HR 179 b12, PV arc-fault detection, is off afterwards |
+| Q72 reads inside HR 500-723 | **Present** ✅, [above](#weekly-schedule-hr-500-723) |
+| Q73 read from HR 248 | **Present** ✅, only with HR 1 b1-2 = 1: no reply. A read from 247 answers |
+| Q74 read across register 5000 | **Present** ✅, in both kinds of frame: the last reply's data, without an error |
+| Q77 battery silent | **Present** ✅ on brand 1: SOC, voltage, current and limits stay for good. IR 62 b0 comes on and IR 95 goes to 0 between 55 and 65 s |
+| Q83 refused func 0x10 | HR 65-67 with a bad last value: nothing stored ✅. The clock wasn't tried |
+| Q90 house load | **Same structure** 📖: IR 114 and 153 are worked out only in `sub_080327a0`, which only the screen task calls, for some pages. Which pages wasn't found |
+| Q91 GridBOSS bit | **Present** in parts: a 0 is taken ✅, and the DSP parser sets the bit again 📖 |
+| Q95 arc board lost | **Present** 📖 (`0x08015040`): IR 6 b7 and the warning are set only while a factory-test variable is on |
+| Q110 new battery brand | **Present** ✅: brand 1 to 2 kept every value for the 5 s tried |
+| Q111 one frame kind missing | **Partly different** ✅: with no `0x355` for 75 s the SOC stayed, with no IR 62 b0. The run also had IR 62 = `0x288`, but so did total silence, so it isn't a sign of this |
+| Q113 SOC above 100 | **Present** ✅: 101 and 200 come through unchanged |
+| Q118 writing the present value | **Different** ✅: HR 203 and 205 ask for a restart even with the same value. **HR 0 doesn't**, nor does a new battery brand or type. Changing HR 0 b0 does |
+
+Not checked: anything in the DSP (Q55, Q56, Q60, Q64, Q78, Q86, Q89). Upstream says that Q55, a lost GridBOSS link during an outage leaving the grid trips off, has the same code pattern
+from DSP `0x1E` to `0x2B`, which would include ours.
+
+**Against the real unit 🔌:** what we saw agrees with upstream on IR 67 (5), IR 151, IR 147 (0), IR 148's high byte (a code for why the grid isn't accepted), HR 67 up to 101, the five CT
+ratios, HR 179 b9-10 and battery backup setting HR 67 to 100.
+
 ## Reproduce
 
     python3 snarfattack/tools/reg_ram_trace_faab27.py hr 200 256
@@ -330,6 +362,8 @@ and read it back. The boot routine `sub_08027f04` must run first, or HR 66, 74 a
 1. Read HR 115 and HR 134 on a real unit. A 60 Hz unit should show five digits in HR 115, such as 60250.
 2. Run the same comparison on an image between 1B and 27, to date each change.
 3. Read the weekly forced discharge and peak shaving tables on a real unit. That needs a dongle-frame read.
-4. Trace the 🟡 bits of HR 226 and 233, and what sets HR 226 b10.
+4. Trace the 🟡 bits of HR 226 and 233.
 5. On a real unit, compare IR 185's low byte with the fans' speed.
 6. Compare the DSP images with `fAAB-xx1C`. Only the parts behind IR 6, 14 and 151 were read.
+7. On a real unit, read HR 27, 28, 42, 43, 46, 47, 50 and 51 before and after a generator run (Q53). 45.00/65.00 afterwards means the grid limits are open.
+8. On a real unit, see whether IR 114 stands still while the screen is on a settings page (Q90).
