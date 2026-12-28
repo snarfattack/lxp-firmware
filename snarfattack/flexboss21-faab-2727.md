@@ -171,7 +171,7 @@ addresses. ✅ = run in the emulator, 📖 = read from the code, ❓ = inferred.
 **High byte: which branch the mode logic last took while staying in its mode.** The DSP's mode handlers store a fixed number in `0x107eb`
 each time they decide *not* to change mode 📖. It goes out as byte 16 of telemetry page 5 (builder `FUN_0009b089`) 📖, and the ARM copies it
 unchanged to `0x2000ec71` and IR 6 ✅. Each mode has its own numbers, so the byte follows IR 0. A mode change doesn't write it, so the old
-number stays until the new mode's handler stores one.
+number stays until the new mode's handler stores one. Mode `10` with code `35` that lasts is a [droop fault](#droop-can-leave-the-unit-stuck-in-battery-on-grid).
 
 | high byte | mode (IR 0) | handler |
 |---|---|---|
@@ -277,6 +277,8 @@ Run on 2026-12-27: App `FAAB-27xx_20260330` set up as a US unit, and DSP `Para37
 | HR 21 b1, over-frequency load reduction | no response to frequency at all: full output is still allowed at 61.19 Hz, right up to the 61.2 Hz trip ✅ | output falls above HR 115 and rises below HR 134, by 5 % droop at HR 136 = 20 ✅ (`0x8aa6a`, `0x8d64e`). From 8000 W on a 16 kW unit: 5547 W at 60.50 Hz, 2880 W at 61.00 Hz, 10453 W at 59.50 Hz |
 | HR 21 b3, LVRT | the unit keeps feeding through a sag or swell until the trip time ends ✅ | below 120.0 V or above 264.0 V it stays connected but holds its output back ✅ (`0x88f47`), to 5 % of rated or less 📖 |
 
+⚠️ **Droop on can leave the unit stuck,** with no PV and no AC charge, [below](#droop-can-leave-the-unit-stuck-in-battery-on-grid).
+
 **The trips are the same either way ✅:** 2 s below 120 V, 21 s below 211.2 V, 13 s above 264 V, 0.16 s above 288 V. So LVRT off doesn't make these timed trips act early. A separate fast check can, [below](#grid-settings-in-detail).
 Holding back is what the
 standard calls momentary cessation. Category III asks for it below 0.5 and above 1.1 of nominal, which are the same 120 and 264 V ❓.
@@ -301,6 +303,47 @@ lists droop as ON. The standard itself wasn't read.
 SA and SB, IEEE 1547:2018 and 1547.1:2020. It gives no category, firmware version or tested settings.
 
 So the model is certified and has the functions, but with droop off it doesn't do what 1547-2018 requires. For LVRT that depends on the certified category, which we don't know.
+
+### Droop can leave the unit stuck in battery on-grid
+
+Seen on a real unit on 2026-12-28 🔌, then traced and run on DSP `Para375` the same day. Upstream's quirk list doesn't have it. Other versions weren't checked.
+
+**How it looks:** IR 0 = `10`, IR 6 high byte `35`, IR 144 low byte 50. No PV, no AC charge, about 100 W of discharge, no fault. Switching AC charge off and on doesn't help.
+
+**Why:**
+
+1. **A droop event stays on.** In modes `20` and `10` the droop function (`0x8d64e`) marks an event after a single pass at or above HR 115 (`0x11706`) or at or below HR 134
+   (`0x11705`), rounded to 0.01 Hz: 60.04 and 59.96 Hz. It then doesn't compare the frequency again until the mode is neither `20` nor `10`, or droop is off ✅.
+2. **At low charge power it turns charging into discharging.** The limit starts from the AC charge power at the event and moves 53 W per 0.01 Hz (16 kW, HR 136 = 20). After an event at
+   60.04 Hz, being back at 60.00 Hz adds 213 W towards discharge. With 100 W of charging that crosses zero, sets a request (`0x11a58` b2-3 = 1) and the DSP goes from `20` straight to
+   `10` ✅. With 8000 W it doesn't ✅.
+3. **Mode `10` then looks at nothing else.** With that request on, its handler (`0x96a97`) skips the PV and AC charge checks and stores no code ✅. So `35` is left over from AC charge.
+   Entering `10` or `20` keeps the request; standby and the PV modes `04`, `08` and `0C` clear it 📖 (`0x955e8`).
+
+**Run in the emulator ✅,** 100 W of AC charge, 400 mains cycles at 60.00 Hz after the event:
+
+| case | mode | code | output limit |
+|---|---|---|---|
+| no event, or droop off | `20` | `35` | not limited |
+| one cycle at 60.04 Hz | **`10`** | **`35`** | 113 W, and 219 W at 59.98 Hz |
+| then PV usable, AC charge request off, on again | `10` | `35` | 113 W |
+| then droop off | leaves within 3 cycles | | not limited |
+| one cycle at 59.95 Hz | `20` | `35` | 0 W |
+
+**On the real unit 🔌:** droop went on at 00:04. A 200 A AC charge ended at 02:09, and from 02:10:46 to 09:55 the unit was stuck, apart from a few seconds of AC charge now and then. 30 s of
+standby ended it. The inverter digit of IR 144 was 5, which is the droop limit 📖 (`0x8be25`). Output followed the grid frequency, as droop would:
+
+| grid (Hz) | 59.95 | 59.96 | 59.98 | 60.00 | 60.02 |
+|---|---|---|---|---|---|
+| output, median (W) | 231 | 226 | 171 | 96 | 92 |
+
+**Not shown:** the event itself. The readings around 02:10 were 59.97-60.01 Hz, but about 10 s apart. After 08:00 the output was lower than the frequency explains.
+
+**What to do**
+
+- **Recover:** standby (HR 21 b9 off, then on) 🔌. HR 21 b1 off frees it in the emulator ✅. Not tried on a real unit, nor was switching it back on.
+- **Detect:** IR 0 = `10`, code `35` and IR 144 low byte 50-59 together for over a minute.
+- **Avoid:** only droop off is sure to. IEEE 1547-2018 asks for droop on, so check what your utility requires.
 
 ### Grid settings in detail
 
@@ -486,6 +529,8 @@ ratios, HR 179 b9-10 and battery backup setting HR 67 to 100.
 The range comparison, write, weekly-table and gating checks used throwaway scripts that aren't in the repo. They write one register at a time through the image's own handler
 and read it back. The boot routine `sub_08027f04` must run first, or HR 66, 74 and 82 refuse every value. Images and hashes: [image table](notes-on-their-pages.md#faab-2727-images).
 
+The stuck droop event: `python3 snarfattack/tools/droop_latch_faab27.py`, about 30 seconds, with a Ghidra project of `Para375` ([setup](../docs/56-6000xp-dsp-ingest-vs-12000xp.md#ghidra-setup-used)).
+
 ## Open
 
 1. Read HR 115 and HR 134 on a real unit. A 60 Hz unit should show five digits in HR 115, such as 60250.
@@ -499,3 +544,4 @@ and read it back. The boot routine `sub_08027f04` must run first, or HR 66, 74 a
 9. On a real unit that won't start off-grid, or in a planned test, compare IR 6 with the [dark start table](#dark-start-what-blocks-off-grid-output).
 10. On a real unit, read HR 21: is b8 (seamless transfer) on? That decides whether a deep sag can end grid operation before the trip time.
 11. Ask EG4 which category the FlexBOSS21 is certified to, and with which settings of HR 21 b1 and b3.
+12. On a real unit stuck in mode `10` with code `35`, see whether HR 21 b1 off and on frees it without standby. Then report the fault to EG4.

@@ -9,6 +9,7 @@ Everything here is mine. It adds to the upstream project (jsharkey/lxp-firmware)
 | [battery-lp4v2-z02t05-z02t06.md](battery-lp4v2-z02t05-z02t06.md) | EG4 LifePower4 V2 communications firmware: Z02T05 against Z02T06 |
 | [battery-lp4v2-s02t34.md](battery-lp4v2-s02t34.md) | EG4 LifePower4 V2 battery-management firmware: balancing and full-charge logic in S02T34 |
 | [tools/reg_ram_trace_faab27.py](tools/reg_ram_trace_faab27.py) | Upstream's register tracer, taught about FAAB-27 |
+| [tools/droop_latch_faab27.py](tools/droop_latch_faab27.py) | Runs the FAAB-2727 DSP into the stuck droop state, in Ghidra's emulator |
 | [tools/battery/](tools/battery) | Scripts that compare the two communications images, and a disassembler for S02T34 |
 
 ## Rules
