@@ -88,7 +88,7 @@ It serves IR 0-108, 113-185, 210, 232, 239 and 5000-5120, and HR 0-137, 144, 158
 | HR 233 b1 | battery backup | 🔌 turning it on sets HR 67 to 100 %, and turning it off doesn't restore it. 📖 while b0 or b1 is set the charge logic skips the clock check (`0x08018cd6`), so it charges at any hour, seen with AC charge off 🔌 |
 | HR 233 b3 | weekly schedule on | 🟡 name. 📖 tested by four charge and discharge functions |
 | HR 233 b12 | 🟡 sporadic charge | 📖 tested in `sub_080153a2` |
-| HR 238-240, HR 226 b8 | 🟡 dark start: a window and a power, and its switch | 📖 the logic runs only with the switch on |
+| HR 238-240, HR 226 b8 | dark start (upstream: low-battery load): a window and a power, and its switch | ✅📖 [below](#dark-start-what-blocks-off-grid-output) |
 | HR 252 | 🟡 busbar current, A | ✅ 50-5000, default 240 |
 | HR 260 | 🟡 bus 1 protection voltage | a wrong value could defeat a protection |
 | HR 268 | 🟡 export lock power, 0.1 kW | ✅ 1-255, default 255 |
@@ -198,7 +198,8 @@ No code was found for mode `60`. Conditions behind some codes 📖 (the conditio
 | `01` | Standby: the checks before any mode decision haven't passed |
 | `05` / `06` | Standby, grid good, no PV: the battery may not discharge / it may, but nothing asks for it |
 | `0D` | Standby: AC charge is requested, but the battery may not charge and there is no PV |
-| `10` | Standby, no grid: off-grid output isn't available and there is no PV |
+| `10`-`15` | Standby, no grid: [dark start](#dark-start-what-blocks-off-grid-output) |
+| `22` | PV charge, no grid: the battery may charge but not discharge, so no off-grid output |
 | `2E` / `2F` | Battery on-grid: PV is usable / not usable |
 | `34` / `35` | AC charge: PV is usable / not usable |
 | `38` / `39` | Battery off-grid: PV is usable / not usable |
@@ -220,6 +221,50 @@ bit 5's fault is the only one, it also sets IR 0 to Standby instead of Fault ✅
 **On a real FlexBOSS21 (FAAB-2727):** the mode ranges hold. In 7 days of Home Assistant history, 487 of 491 changes of the high byte matched the
 working mode. A grid-off test on 2026-12-26 showed `3D`, `3B`, `24` and `31`, each in its own mode. Not seen yet: battery off-grid, PV off-grid
 and fault. Of the flags only bit 2 was seen, always on, so their meanings are unchecked.
+
+## Dark start: what blocks off-grid output
+
+DSP `Para375` (`20260330`), run in upstream's Ghidra emulator on 2026-12-27, plus the ARM image. ✅ = run in the emulator, 📖 = read from the code, ❓ = inferred. Nothing here
+is from a real unit. The emulator has no power stage, relays or second processor, so it shows what the firmware decides, not whether the hardware then starts. Addresses are DSP
+word addresses unless they start with `0x08`.
+
+**With no grid, the battery decides, not the sun ✅** (standby handler `0x962aa`; self-test passed, off-grid output on):
+
+| battery may | PV | result | IR 6 high byte |
+|---|---|---|---|
+| discharge | either | off-grid output, once the soft start is done | `15` while waiting |
+| charge only | yes | PV charge (IR 0 = `08`), **no output** | `22` |
+| charge only | no | stays in standby | `14` |
+| neither | no | stays in standby | `12` |
+| neither | yes | stays in standby, **not even charging**, unless HR 110 b0 is on | `12` |
+| neither | yes, and HR 110 b0 on | PV-only output, once the bus is up | `13` while waiting |
+
+`01` is a self-test that hasn't passed. With off-grid output off, the codes are `10` (no PV) and `11` (PV, but the battery may not charge). HR 110 b0 is the setting for running
+without a battery. It does nothing while the battery may still charge.
+
+**What sets "may" (`0x907c6`) ✅.** The DSP runs this every 30 ms 📖, from a 1 ms timer ❓, which gives the times below.
+
+- **Above the off-grid cut-off** (HR 100, never less than 40.0 V) it follows the ARM's two permissions, which come from the BMS. A silent BMS clears both 55 to 65 s after its last
+  frame (Q77 below), which leads to code `12` with a healthy battery.
+- **Below the cut-off** a permission to discharge that was already there lasts up to 3 minutes. If it is lost, by that limit or by the BMS, it comes back only after the battery
+  has been **above 48.0 V for as long as it was below the cut-off**, up to 3 minutes. 41.0 or 47.0 V isn't enough.
+- **Below 30.1 V for 7.5 s** the battery counts as missing. Discharge is off. Charge is then forced on for 7.5 minutes and off for 90 s, over and over, even when the BMS allows
+  nothing. After the voltage is back it takes about 87 s until the BMS permissions count again.
+
+**The dark start switch, HR 226 b8,** lets a unit with a low battery try its output. The ARM (`sub_08019500`) picks the moment 📖 and the DSP (`0x8e22f`) allows it ✅:
+
+- During a trial the DSP lets the battery feed the loads **even when the BMS allows no discharge at all**, as long as the battery is above 40.0 V. ⚠️ That overrides the BMS's
+  permission. The BMS can still open its own switch.
+- The ARM starts a trial off-grid, with a low battery (SOC at or below HR 125 until 5 % above it, or voltage at or below HR 100 until 2.0 V above it; HR 179 b9 selects) and inside
+  the window HR 238-239. A trial lasts 10 minutes. It goes on if a power, probably battery charge power ❓, was at least HR 240 × 100 W for more than half of the time. If not,
+  the output goes off and the next trial is 30 minutes later.
+- **The default window, 00:00-00:00, never matches.** So the switch alone starts no trial. 00:00-23:59 is the whole day.
+- Without a GridBOSS it also needs hardware version 4 or higher, or HR 233 b4-7 = 2. With a GridBOSS it needs HR 226 b11-12 set: 1 worked in the emulator, 0 doesn't. On
+  version 4 and higher a relay must report back as well.
+- Not traced: which hardware version a FlexBOSS21 reports, and all conditions of the ARM's off-grid test.
+
+**When a unit won't start,** read IR 0, IR 6, IR 95 and the battery voltage before changing anything. In decimal, IR 6's high byte is IR 6 divided by 256: `12` is 18, `14` is 20
+and `22` is 34.
 
 ## Status words: IR 105, 146-152, 174 and 180-185
 
@@ -344,7 +389,7 @@ rating code 8 and battery brand 1. None of this section is from a real unit.
 | Q113 SOC above 100 | **Present** ✅: 101 and 200 come through unchanged |
 | Q118 writing the present value | **Different** ✅: HR 203 and 205 ask for a restart even with the same value. **HR 0 doesn't**, nor does a new battery brand or type. Changing HR 0 b0 does |
 
-Not checked: anything in the DSP (Q55, Q56, Q60, Q64, Q78, Q86, Q89). Upstream says that Q55, a lost GridBOSS link during an outage leaving the grid trips off, has the same code pattern
+Not checked: the quirks in the DSP (Q55, Q56, Q60, Q64, Q78, Q86, Q89). Upstream says that Q55, a lost GridBOSS link during an outage leaving the grid trips off, has the same code pattern
 from DSP `0x1E` to `0x2B`, which would include ours.
 
 **Against the real unit 🔌:** what we saw agrees with upstream on IR 67 (5), IR 151, IR 147 (0), IR 148's high byte (a code for why the grid isn't accepted), HR 67 up to 101, the five CT
@@ -367,3 +412,5 @@ and read it back. The boot routine `sub_08027f04` must run first, or HR 66, 74 a
 6. Compare the DSP images with `fAAB-xx1C`. Only the parts behind IR 6, 14 and 151 were read.
 7. On a real unit, read HR 27, 28, 42, 43, 46, 47, 50 and 51 before and after a generator run (Q53). 45.00/65.00 afterwards means the grid limits are open.
 8. On a real unit, see whether IR 114 stands still while the screen is on a settings page (Q90).
+9. On a real unit that won't start off-grid, or in a planned test, compare IR 6 with the [dark start table](#dark-start-what-blocks-off-grid-output).
+10. Run Q55 on `Para375`: does a GridBOSS link lost during an outage leave the grid trips off?
