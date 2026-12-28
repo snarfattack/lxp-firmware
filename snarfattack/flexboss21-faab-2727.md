@@ -330,6 +330,21 @@ Seen on a real unit on 2026-12-28 🔌, then traced and run on DSP `Para375` the
 | then droop off | leaves within 3 cycles | | not limited |
 | one cycle at 59.95 Hz | `20` | `35` | 0 W |
 
+**An event during normal discharge blocks the next AC charge ✅.** Emulator only. The battery feeds a 3 kW house load in mode `10`, then one cycle, then 60.00 Hz:
+
+| after one cycle at | 60.04 Hz | 59.96 Hz |
+|---|---|---|
+| request set straight away | no | no |
+| output | follows the load up to about 3.2 kW, even with a load of 8 kW | follows the load up to about 2.8 kW |
+| AC charge asked for | `20` for a few cycles, then back to `10` with the request set | the same |
+| PV after that | **doesn't start** | **doesn't start** |
+| PV, if no AC charge was asked for first | starts (`14`), and the event is cleared | the same |
+
+- **Why:** mode `20` doesn't clear the event, so the limit still starts from 3 kW of discharge, which sets the request at once.
+- **The code stays `2F`,** the normal one, so it doesn't give this case away.
+- **At 100 W of load,** one cycle at 59.96 Hz sends the unit into AC charge (`20`) that nobody asked for, code still `2F`. Neither an AC charge request nor PV then changed anything.
+- **Not run:** soft start (taken as finished), the measured power (taken as the smaller of load and limit) and the DSP's other limits.
+
 **On the real unit 🔌:** droop went on at 00:04. A 200 A AC charge ended at 02:09, and from 02:10:46 to 09:55 the unit was stuck, apart from a few seconds of AC charge now and then. 30 s of
 standby ended it. The inverter digit of IR 144 was 5, which is the droop limit 📖 (`0x8be25`). Output followed the grid frequency, as droop would:
 
@@ -342,7 +357,7 @@ standby ended it. The inverter digit of IR 144 was 5, which is the droop limit �
 **What to do**
 
 - **Recover:** standby (HR 21 b9 off, then on) 🔌. HR 21 b1 off frees it in the emulator ✅. Not tried on a real unit, nor was switching it back on.
-- **Detect:** IR 0 = `10`, code `35` and IR 144 low byte 50-59 together for over a minute.
+- **Detect:** IR 0 = `10` with IR 144 low byte 50-59 for over a minute. Don't wait for code `35`: after normal discharge it is `2F`. Also IR 0 = `10` well after an AC charge window opened.
 - **Avoid:** only droop off is sure to. IEEE 1547-2018 asks for droop on, so check what your utility requires.
 
 ### Grid settings in detail
@@ -529,7 +544,7 @@ ratios, HR 179 b9-10 and battery backup setting HR 67 to 100.
 The range comparison, write, weekly-table and gating checks used throwaway scripts that aren't in the repo. They write one register at a time through the image's own handler
 and read it back. The boot routine `sub_08027f04` must run first, or HR 66, 74 and 82 refuse every value. Images and hashes: [image table](notes-on-their-pages.md#faab-2727-images).
 
-The stuck droop event: `python3 snarfattack/tools/droop_latch_faab27.py`, about 30 seconds, with a Ghidra project of `Para375` ([setup](../docs/56-6000xp-dsp-ingest-vs-12000xp.md#ghidra-setup-used)).
+The stuck droop event: `python3 snarfattack/tools/droop_latch_faab27.py` for AC charge, with `discharge` for the 3 kW case, under a minute each, with a Ghidra project of `Para375` ([setup](../docs/56-6000xp-dsp-ingest-vs-12000xp.md#ghidra-setup-used)).
 
 ## Open
 
@@ -544,4 +559,4 @@ The stuck droop event: `python3 snarfattack/tools/droop_latch_faab27.py`, about 
 9. On a real unit that won't start off-grid, or in a planned test, compare IR 6 with the [dark start table](#dark-start-what-blocks-off-grid-output).
 10. On a real unit, read HR 21: is b8 (seamless transfer) on? That decides whether a deep sag can end grid operation before the trip time.
 11. Ask EG4 which category the FlexBOSS21 is certified to, and with which settings of HR 21 b1 and b3.
-12. On a real unit stuck in mode `10` with code `35`, see whether HR 21 b1 off and on frees it without standby. Then report the fault to EG4.
+12. On a real unit stuck in mode `10` with code `35` or `2F`, see whether HR 21 b1 off and on frees it without standby. Then report the fault to EG4.
