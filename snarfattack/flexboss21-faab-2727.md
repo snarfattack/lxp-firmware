@@ -277,7 +277,8 @@ Run on 2026-12-27: App `FAAB-27xx_20260330` set up as a US unit, and DSP `Para37
 | HR 21 b1, over-frequency load reduction | no response to frequency at all: full output is still allowed at 61.19 Hz, right up to the 61.2 Hz trip ✅ | output falls above HR 115 and rises below HR 134, by 5 % droop at HR 136 = 20 ✅ (`0x8aa6a`, `0x8d64e`). From 8000 W on a 16 kW unit: 5547 W at 60.50 Hz, 2880 W at 61.00 Hz, 10453 W at 59.50 Hz |
 | HR 21 b3, LVRT | the unit keeps feeding through a sag or swell until the trip time ends ✅ | below 120.0 V or above 264.0 V it stays connected but holds its output back ✅ (`0x88f47`), to 5 % of rated or less 📖 |
 
-**The trips are the same either way ✅:** 2 s below 120 V, 21 s below 211.2 V, 13 s above 264 V, 0.16 s above 288 V. So LVRT off doesn't make the unit trip early. Holding back is what the
+**The trips are the same either way ✅:** 2 s below 120 V, 21 s below 211.2 V, 13 s above 264 V, 0.16 s above 288 V. So LVRT off doesn't make these timed trips act early. A separate fast check can, [below](#grid-settings-in-detail).
+Holding back is what the
 standard calls momentary cessation. Category III asks for it below 0.5 and above 1.1 of nominal, which are the same 120 and 264 V ❓.
 
 **What each US region loads ✅** (HR 203, from a unit with both switches off):
@@ -300,6 +301,55 @@ lists droop as ON. The standard itself wasn't read.
 SA and SB, IEEE 1547:2018 and 1547.1:2020. It gives no category, firmware version or tested settings.
 
 So the model is certified and has the functions, but with droop off it doesn't do what 1547-2018 requires. For LVRT that depends on the certified category, which we don't know.
+
+### Grid settings in detail
+
+Run on 2026-12-28 on the same App and DSP, with the same marks.
+
+**Fast grid-loss check, HR 21 b8 (seamless transfer).** With HR 21 b0 and b8 both on, `0x8e17d` flags the grid as lost on the first pass outside its window, without waiting for a trip time ✅.
+The window is roughly 96-280 V RMS ❓ (the scaling is inferred), so a deep sag could end grid operation long before 2 s. With b8 off, it does nothing ✅. The defaults have b8 off.
+The DSP also has a grid-loss detector (`0x11dc7` b0-1) and phase and frequency flags, which weren't run.
+
+**HR 97 smooths the droop response.** It isn't a time in a fixed unit: each mains cycle moves the output by 1/(1 + HR 97/5) of what is left. Time to 90 % at 60 Hz ✅:
+
+| HR 97 | 0 | 5 | 30 | 100 | 300 | 650 |
+|---|---|---|---|---|---|---|
+| seconds | 0.02 | 0.07 | 0.25 | 0.80 | **2.3** | 5.0 |
+
+So 300 isn't 5 s. 0 means no smoothing, not "no droop". This is the DSP's power limit only, not the measured output.
+
+**HR 63 is the soft-start ramp 📖** (`0x12b0f`, at `0x8bb48`), used while HR 21 b6 is on. Each mains cycle adds rated power × HR 63 / 3,000,000, so 1000 takes 50 s from zero to full at 60 Hz.
+About 167 would give 300 s. HR 23/24 are the wait before connecting, not the ramp.
+
+**What each region loads at 60 Hz ✅** (HR 91 = 60, then HR 203 written). HR 63 and HR 336 are 1000 in all of them:
+
+| HR 203 | HR 23/24 (s) | HR 97 | HR 115 / 134 (Hz) | HR 136 |
+|---|---|---|---|---|
+| 0 | 300 | 300 | 60.036 / 59.964 | 20 |
+| 1 | 300 | 30 | 60.036 / 59.964 | 25 |
+| 2 | 300 | **0** | **60.040 / 59.960** | 20 |
+| 5 | 300 | 0 | 61.200 / 58.200 | 20 |
+| 6 | 300 | 5 | 60.040 / 59.960 | 25 |
+| 7 | 20 | 300 | 60.036 / 59.964 | 20 |
+| 10 | 180 | 0 | 60.240 / 59.760 | 18 |
+
+**When the table (`0x080268cc`) is loaded again 📖:** a write to HR 203, HR 91 or HR 205, a factory reset, a detected grid frequency that doesn't match HR 91, and a start-up where the saved settings are blank or fail
+their check. A normal restart or update with valid settings keeps them. Start-up only converts the old 0.01 Hz droop limits (`0x08028a94`): 6004/5996 became 60040/59960 ✅. So a region 0 unit with 60.04/59.96 and
+HR 97 = 0 has values kept from older firmware or from region 2 ❓.
+
+**With a GridBOSS, both devices trip, and the inverter is set to be second.** While the CAN link is up (`0x11ec5` b3), the DSP moves its own limits outward by 10 V and 0.10 Hz ✅ (`0x88f47`, `0x8967e`):
+
+| state | low / high voltage trip | low / high frequency trip |
+|---|---|---|
+| no GridBOSS | 211.2 / 264.0 V | 58.50 / 61.20 Hz |
+| GridBOSS linked, on grid | 201.2 / 274.0 V | 58.40 / 61.30 Hz |
+| GridBOSS reports off-grid | none | none |
+| link lost after that (Q55) | **none** | **none** |
+
+- The margin is added to every voltage and frequency limit. It is fixed, and the trip times don't change 📖.
+- The reconnect wait comes from the GridBOSS then: the DSP skips its own and copies the GridBOSS's grid flag 📖.
+- The GridBOSS trips on its own HR 29-53 and has its own HR 24, so set both devices to the same limits. If the GridBOSS's are wider by more than the margin, the inverter trips first.
+- **Q55 is present ✅:** the lost-link clean-up (`0x9833e`) clears `0x11ec5` b3, but not b6, so the trips stay off. They come back when a GridBOSS frame clears b6.
 
 ## Status words: IR 105, 146-152, 174 and 180-185
 
@@ -406,7 +456,7 @@ rating code 8 and battery brand 1. None of this section is from a real unit.
 
 | quirk | on FAAB-2727 |
 |---|---|
-| Q53 generator behind a GridBOSS | **Present** 📖 (`0x080518d8`): when the DSP starts to report the generator and HR 226 b10 is on, HR 27/28, 42/43, 46/47 and 50/51 become 45.00/65.00 Hz and HR 67 becomes 100. The generator's end (`0x0805193e`) restores nothing |
+| Q53 generator behind a GridBOSS | **Present** (`0x080518d8`) 📖: when the DSP starts to report the generator and HR 226 b10 is on, HR 27/28, 42/43, 46/47 and 50/51 become 45.00/65.00 Hz ✅ (block run on its own) and HR 67 becomes 100 📖. The generator's end (`0x0805193e`) restores nothing. The block changes nothing else in RAM and doesn't ask for a save ✅, so a restart should undo it ❓, unless another setting was saved meanwhile |
 | Q54 Micro-grid (HR 110 b2) on, then off | **Present for the limits** ✅: the same eight go to 45/65 Hz and stay there. HR 21 didn't change. Upstream sees that at the next restart, which wasn't run here |
 | Q57 unlisted grid codes | A US unit refuses them ✅. It takes only HR 203 = 0, 1, 2, 5, 6, 7 and 10 |
 | Q58 HR 0 written alone with func 0x10 | **Present** ✅: HR 1 gets the frame's CRC, or the write is refused. HR 1 b3 (US) and b8 kept their values |
@@ -424,8 +474,7 @@ rating code 8 and battery brand 1. None of this section is from a real unit.
 | Q113 SOC above 100 | **Present** ✅: 101 and 200 come through unchanged |
 | Q118 writing the present value | **Different** ✅: HR 203 and 205 ask for a restart even with the same value. **HR 0 doesn't**, nor does a new battery brand or type. Changing HR 0 b0 does |
 
-Not checked: the quirks in the DSP (Q55, Q56, Q60, Q64, Q78, Q86, Q89). Upstream says that Q55, a lost GridBOSS link during an outage leaving the grid trips off, has the same code pattern
-from DSP `0x1E` to `0x2B`, which would include ours.
+Q55 is present too, [above](#grid-settings-in-detail). Not checked: the other quirks in the DSP (Q56, Q60, Q64, Q78, Q86, Q89).
 
 **Against the real unit 🔌:** what we saw agrees with upstream on IR 67 (5), IR 151, IR 147 (0), IR 148's high byte (a code for why the grid isn't accepted), HR 67 up to 101, the five CT
 ratios, HR 179 b9-10 and battery backup setting HR 67 to 100.
@@ -448,5 +497,5 @@ and read it back. The boot routine `sub_08027f04` must run first, or HR 66, 74 a
 7. On a real unit, read HR 27, 28, 42, 43, 46, 47, 50 and 51 before and after a generator run (Q53). 45.00/65.00 afterwards means the grid limits are open.
 8. On a real unit, see whether IR 114 stands still while the screen is on a settings page (Q90).
 9. On a real unit that won't start off-grid, or in a planned test, compare IR 6 with the [dark start table](#dark-start-what-blocks-off-grid-output).
-10. Run Q55 on `Para375`: does a GridBOSS link lost during an outage leave the grid trips off?
+10. On a real unit, read HR 21: is b8 (seamless transfer) on? That decides whether a deep sag can end grid operation before the trip time.
 11. Ask EG4 which category the FlexBOSS21 is certified to, and with which settings of HR 21 b1 and b3.
