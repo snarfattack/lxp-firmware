@@ -352,13 +352,19 @@ standby ended it. The inverter digit of IR 144 was 5, which is the droop limit �
 |---|---|---|---|---|---|
 | output, median (W) | 231 | 226 | 171 | 96 | 92 |
 
-**Not shown:** the event itself. The readings around 02:10 were 59.97-60.01 Hz, but about 10 s apart. After 08:00 the output was lower than the frequency explains.
+**The output cap, the same evening 🔌:** in normal discharge (mode `10`, code `2F`), output stayed near 2.2 kW from about 17:10 while the house used more, and the grid supplied the rest: often
+200-400 W, and up to 2.1 kW with a bigger load. HR 21 b1 went off at 18:56:27, without standby. The next reading, 5 s later, showed 0 W of import, and it stayed near 0 with the
+battery giving up to 4.8 kW.
+
+**Not shown:** the event itself, on the night of the 28th. The readings around 02:10 were 59.97-60.01 Hz, but about 10 s apart. After 08:00 the output was lower than the frequency explains.
 
 **What to do**
 
-- **Recover:** standby (HR 21 b9 off, then on) 🔌. HR 21 b1 off frees it in the emulator ✅. Not tried on a real unit, nor was switching it back on.
-- **Detect:** IR 0 = `10` with IR 144 low byte 50-59 for over a minute. Don't wait for code `35`: after normal discharge it is `2F`. Also IR 0 = `10` well after an AC charge window opened.
-- **Avoid:** only droop off is sure to. IEEE 1547-2018 asks for droop on, so check what your utility requires.
+- **Recover:** standby (HR 21 b9 off, then on) 🔌. HR 21 b1 off frees it in the emulator ✅, and ended the output cap on the real unit 🔌. Not tried on a real unit: b1 off while an AC charge is blocked, or switching it back on.
+- **Detect:** steady grid import in mode `10` while the battery could give more, or IR 0 = `10` well after an AC charge window opened. Don't use IR 144: its low byte still read 50 almost an hour
+  after droop went off 🔌, so 50 doesn't mean droop is limiting now. Code `35` isn't needed either: after normal discharge it is `2F`.
+- **Avoid:** only droop off is sure to. HR 115/134 at 61.000/59.000 Hz ignore one cycle at 59.01-60.99 Hz, and AC charge then starts, but at 59.00 or 61.00 Hz the fault is back ✅.
+  Not tried on a real unit. IEEE 1547-2018 asks for droop on, so check what your utility requires.
 
 ### Grid settings in detail
 
@@ -559,4 +565,4 @@ The stuck droop event: `python3 snarfattack/tools/droop_latch_faab27.py` for AC 
 9. On a real unit that won't start off-grid, or in a planned test, compare IR 6 with the [dark start table](#dark-start-what-blocks-off-grid-output).
 10. On a real unit, read HR 21: is b8 (seamless transfer) on? That decides whether a deep sag can end grid operation before the trip time.
 11. Ask EG4 which category the FlexBOSS21 is certified to, and with which settings of HR 21 b1 and b3.
-12. On a real unit stuck in mode `10` with code `35` or `2F`, see whether HR 21 b1 off and on frees it without standby. Then report the fault to EG4.
+12. On a real unit stuck in mode `10` with code `35` or `2F`, see whether HR 21 b1 off, then on, lets AC charge and PV start without standby (off did end the output cap). Then report the fault to EG4.
