@@ -492,7 +492,7 @@ An inverter firmware bug on the battery CAN bus. Upstream's quirk list doesn't h
 - **Effect:** the timers drift slowly, so polls stay lost for 35-40 minutes at a time (34 in a row in one capture 🔌), and the per-pack registers (IR 5000 and up) get no new data. The
   extra replies do no other harm that we know of.
 - **The battery's share:** Z02T05 sends two status blocks a second where the protocol has one, so they collide more often. Z02T06 sends one.
-- **Not in any version we read:** `0x405` and its `0x4xx` replies. They look like an EG4/LuxPower addition ❓, and we know of no public document.
+- **Not Pylontech:** `0x405` and its `0x4xx` replies are an EG4/LuxPower extension to the protocol, and are in no version we read. We know of no public document for them.
 
 Timing, captures and what to do in a battery emulator: [battery notes](battery-lp4v2-z02t05-z02t06.md#why-the-inverter-can-go-quiet-faab-2727).
 
@@ -522,7 +522,7 @@ What each battery brand (HR 0 b10-14) does on FAAB-2727 📖. Names are from the
 | 20, 21 | every 10 passes, about 1 s (`0x0802d47c`, `0x0802da3c`) | not checked | the right timing, but the rest looks like other protocols ❓ |
 
 - The per-frame brands have no timer as well: the replies are the only `0x305`s they send.
-- Brand 6 is not plain Pylontech, because of `0x405`. Brand 2 is the closest to it.
+- Brands 1 and 6 are Pylontech V1.x plus the EG4/LuxPower `0x405` extension. Brand 2 is the closest to plain Pylontech.
 - Only brands 1 and 6 can lose the `0x405` poll, as no other brand sends it.
 
 ## The screen's Data › Other page, by register
