@@ -487,14 +487,43 @@ An inverter firmware bug on the battery CAN bus. Upstream's quirk list doesn't h
 
 - **What:** the inverter queues one `0x305` for every battery status frame, so six per block 📖 (`0x0802f268`). About three get out 🔌, as CAN has three send mailboxes. If they are full when
   the 60 s poll for per-pack data (`0x405`) is due, that poll is dropped. The sender ignores the failure and waits another 60 s 📖 (`0x08012a2c`, `0x0802fcca`).
-- **Expected:** one `0x305` a second. Pylontech's [CAN protocol V1.2](https://akkudoktor.net/uploads/short-url/oLZIl9bFdMC1doN4OnIvXbazHMl.pdf), page 2: "Inverter reply every second: 0x305:
-  00-00-00-00-00-00-00-00". And a failed `0x405` should be tried again soon.
+- **Expected:** a failed `0x405` is tried again soon. And about one `0x305` a second, as in the [Pylontech versions we read](#against-the-pylontech-can-protocol). They don't forbid more, so
+  the rate alone is a timing mismatch. The lost poll is the bug.
 - **Effect:** the timers drift slowly, so polls stay lost for 35-40 minutes at a time (34 in a row in one capture 🔌), and the per-pack registers (IR 5000 and up) get no new data. The
   extra replies do no other harm that we know of.
 - **The battery's share:** Z02T05 sends two status blocks a second where the protocol has one, so they collide more often. Z02T06 sends one.
-- **Not in that protocol:** `0x405` and the `0x4xx` replies. They look like an EG4/LuxPower addition ❓, and we know of no public document.
+- **Not in any version we read:** `0x405` and its `0x4xx` replies. They look like an EG4/LuxPower addition ❓, and we know of no public document.
 
 Timing, captures and what to do in a battery emulator: [battery notes](battery-lp4v2-z02t05-z02t06.md#why-the-inverter-can-go-quiet-faab-2727).
+
+### Against the Pylontech CAN protocol
+
+No version we read asks for a `0x305` per battery frame. Checked 2026-12-29 against the documents themselves:
+
+| Version read | `0x305` from the inverter | `0x307` | `0x405` |
+|---|---|---|---|
+| Low voltage [V1.2](https://akkudoktor.net/uploads/short-url/oLZIl9bFdMC1doN4OnIvXbazHMl.pdf) (2018-04-08) | every second, all zeros | no | no |
+| Low voltage [V1.3](https://www.photovoltaikforum.com/core/file-download/485333/) (2019-07-02) | every second, all zeros | no | no |
+| Low voltage [V2.0.6](https://www.basenpower.com/wp-content/uploads/2026/07/Pylon-CAN-bus-protocol.pdf) (2022-05-10) | every second, all zeros, but optional: suggested for US2000/US3000 before V2.4 | yes, with `0x305`, to start the extra frames (`0x35A`, `0x372`-`0x377`, `0x379`) | no |
+| High voltage [V1.18](https://community.openenergymonitor.org/uploads/short-url/sBX6QxEzQxjwom7b1LZWEBo6jaF.pdf) (undated) | not used. A different protocol: 29-bit ids, polled with `0x4200` | no | no |
+
+**Not read,** as we got no copy (a forum post mentions 2.0.5, but the page would not load): low voltage 1.0, 1.1, 1.4, the 2019-12-23 beta, 1.5 (cancelled after 2.0), 1.6, 1.7, 2.0, 2.0.1, 2.0.2, 2.0.3, 2.0.4 and 2.0.5, and high voltage
+1.00 to 1.17. We saw only their lines in the change tables of V2.0.6 and V1.18 (dates above are from there too). Their English text mentions no reply per frame, but not every line has any.
+
+What each battery brand (HR 0 b10-14) does on FAAB-2727 📖. Names are from the LXP-LB-US 12K manual, and other models' lists differ:
+
+| Brand | `0x305` | Other requests | Closest version |
+|---|---|---|---|
+| 0 Standard/Zetara/EG4, 5 GSL1, 18 Fortress, 19 Sunwoda | one per status frame (`0x0802c4fa`) | none found | V1.2/V1.3, with the wrong timing |
+| 1 HINAESS (EG4's manual: EG4), 6 Lux Protocol | the same | `0x405` every 600 passes, about 60 s (`0x0802dfbc`) | V1.2/V1.3 with the wrong timing, plus `0x405` |
+| 2 Pylontech/UZ Energy | one per frame, `0x305` and `0x307` in turn, both all zeros (`0x0802bbda`) | `0x307` | V2.0.6, with the wrong timing |
+| 8 | the same code as brand 2 | not checked | not checked |
+| 14 | one per frame (`0x0802d41c`) | not checked | not checked |
+| 20, 21 | every 10 passes, about 1 s (`0x0802d47c`, `0x0802da3c`) | not checked | the right timing, but the rest looks like other protocols ❓ |
+
+- The per-frame brands have no timer as well: the replies are the only `0x305`s they send.
+- Brand 6 is not plain Pylontech, because of `0x405`. Brand 2 is the closest to it.
+- Only brands 1 and 6 can lose the `0x405` poll, as no other brand sends it.
 
 ## The screen's Data › Other page, by register
 
