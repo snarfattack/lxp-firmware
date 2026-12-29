@@ -481,6 +481,21 @@ The bit names are the usual ones for this frame, not from this image. 🔌 A rea
 - **IR 90 with RS-485** comes from `0x2000c184` + `0x94` 📖 (inferred: `0x2000ec60` marks RS-485).
 - **IR 95 📖** comes from `0x2000ec42` while `0x2000ec3a` is 1 (❓ a parallel slave using the master's battery data), and from the inverter's own flags on brands 30 and 31.
 
+## Bug: too many `0x305` replies can block the per-pack poll
+
+An inverter firmware bug on the battery CAN bus. Upstream's quirk list doesn't have it, and other versions weren't checked. Read in the code 📖 and matched to CAN captures 🔌, not run in emulation.
+
+- **What:** the inverter queues one `0x305` for every battery status frame, so six per block 📖 (`0x0802f268`). About three get out 🔌, as CAN has three send mailboxes. If they are full when
+  the 60 s poll for per-pack data (`0x405`) is due, that poll is dropped. The sender ignores the failure and waits another 60 s 📖 (`0x08012a2c`, `0x0802fcca`).
+- **Expected:** one `0x305` a second. Pylontech's [CAN protocol V1.2](https://akkudoktor.net/uploads/short-url/oLZIl9bFdMC1doN4OnIvXbazHMl.pdf), page 2: "Inverter reply every second: 0x305:
+  00-00-00-00-00-00-00-00". And a failed `0x405` should be tried again soon.
+- **Effect:** the timers drift slowly, so polls stay lost for 35-40 minutes at a time (34 in a row in one capture 🔌), and the per-pack registers (IR 5000 and up) get no new data. The
+  extra replies do no other harm that we know of.
+- **The battery's share:** Z02T05 sends two status blocks a second where the protocol has one, so they collide more often. Z02T06 sends one.
+- **Not in that protocol:** `0x405` and the `0x4xx` replies. They look like an EG4/LuxPower addition ❓, and we know of no public document.
+
+Timing, captures and what to do in a battery emulator: [battery notes](battery-lp4v2-z02t05-z02t06.md#why-the-inverter-can-go-quiet-faab-2727).
+
 ## The screen's Data › Other page, by register
 
 From EG4's FlexBOSS screen files, LCD V25 ([public download](https://eg4electronics.com/wp-content/uploads/2026/04/FlexBOSS-Screen-Kit-LCD-Firmware.zip), sha256 `06ed0901…`). On this image
@@ -566,3 +581,4 @@ The stuck droop event: `python3 snarfattack/tools/droop_latch_faab27.py` for AC 
 10. On a real unit, read HR 21: is b8 (seamless transfer) on? That decides whether a deep sag can end grid operation before the trip time.
 11. Ask EG4 which category the FlexBOSS21 is certified to, and with which settings of HR 21 b1 and b3.
 12. On a real unit stuck in mode `10` with code `35` or `2F`, see whether HR 21 b1 off, then on, lets AC charge and PV start without standby (off did end the output cap). Then report the fault to EG4.
+13. Report the [dropped `0x405` poll](#bug-too-many-0x305-replies-can-block-the-per-pack-poll) to EG4.

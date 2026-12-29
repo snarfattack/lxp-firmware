@@ -75,6 +75,8 @@ status block" (`0x359`, `0x351`, `0x355`, `0x356`, `0x35c`, `0x35e`). Two things
 
 ### Why the inverter can go quiet (FAAB-2727)
 
+An inverter firmware bug, summed up in the [FAAB-2727 notes](flexboss21-faab-2727.md#bug-too-many-0x305-replies-can-block-the-per-pack-poll). The details:
+
 - The battery-CAN pass (`0x0802f268`) runs 100 ms after the last one finished. For each status frame it queues one `0x305`, so six per block.
 - It counts 600 passes, about 60 s, resets the count, then sends `0x405` (`0x0802fcca`), in the same pass and after the `0x305`s.
 - The CAN send (`0x08012a2c`) has three mailboxes. If all are full it drops the frame, and the `0x405` sender ignores that. The next try is
